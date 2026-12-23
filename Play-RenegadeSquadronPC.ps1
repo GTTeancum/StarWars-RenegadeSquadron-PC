@@ -16,7 +16,7 @@ param(
 
     [double]$LookX = 0.5,
     [double]$LookY = 0.5,
-    [double]$LookCurve = 1.0,
+    [double]$LookCurve = 1.5,
     [double]$LeftDeadzone = 0.2394,
     [double]$RightDeadzone = 0.2652,
     [double]$TriggerThreshold = 0.1176,
