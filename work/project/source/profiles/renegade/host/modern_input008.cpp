@@ -14,8 +14,29 @@ Frame now;
 Frame unfiltered009;
 bool initialized=false;
 bool kbm_active=false; // which device spoke last: the keyboard/mouse or the pad
-// Mouse look filter state (Asura_ControlMapping_Axis::m_fValueToReport per axis).
-float mouse_look_x=0.f,mouse_look_y=0.f;
+// Mouse motion in raw counts. "look" waits for the infantry camera, which takes all
+// of it on each game frame (camera_look.cpp). "steer" feeds the stick axes that
+// vehicles and spacecraft read: they turn at a limited rate, so motion beyond a
+// full stick is carried over for a moment instead of being lost.
+std::array<float,2> mouse_look{},mouse_steer{};
+std::uint64_t mouse_look_taken=0;
+constexpr float kSteerFullCounts=8.f; // counts per vblank for a full stick at sensitivity 1
+constexpr float kSteerCarryFrames=15.f;
+constexpr std::uint64_t kLookStaleFrames=12; // nobody is reading: menu, vehicle, cutscene
+void drop_mouse(){mouse_look.fill(0.f);mouse_steer.fill(0.f);}
+void route_mouse(std::uint64_t n,const RawPad& r) {
+ if(!now.enabled||!r.mouse_look){drop_mouse();return;}
+ const float motion[2]{r.mouse_dx,r.mouse_dy};
+ if(n>mouse_look_taken+kLookStaleFrames)mouse_look.fill(0.f);
+ for(unsigned i=0;i<2;++i){
+  mouse_look[i]+=motion[i];
+  constexpr float limit=kSteerFullCounts*kSteerCarryFrames;
+  mouse_steer[i]=std::clamp(mouse_steer[i]+motion[i]*cfg.mouse_sensitivity,-limit,limit);
+ }
+ const auto steer=[](float& carried){const float v=std::clamp(carried/kSteerFullCounts,-1.f,1.f);carried-=v*kSteerFullCounts;return v;};
+ now.look_x=steer(mouse_steer[0]);
+ now.look_y=-steer(mouse_steer[1])*(cfg.mouse_invert_y?-1.f:1.f);
+}
 // Sprint toggle state: latched on a press, cleared by a second press or by the
 // player standing still for a short while (as PC shooters with toggle sprint do).
 bool sprint_on=false,sprint_was_held=false,sprint_moved=false; int sprint_still_frames=0;
@@ -95,7 +116,7 @@ Config config_from_environment() {
  c.right_deadzone=env_float("RENEGADE_RIGHT_DEADZONE",c.right_deadzone,0,.9f);
  c.look_x=env_float("RENEGADE_LOOK_X",1,.05f,4);
  c.look_y=env_float("RENEGADE_LOOK_Y",1,.05f,4);
- c.curve=env_float("RENEGADE_LOOK_CURVE",1,1,3);
+ c.curve=env_float("RENEGADE_LOOK_CURVE",c.curve,1,3);
  c.trigger_threshold=env_float("RENEGADE_TRIGGER_THRESHOLD",c.trigger_threshold,0,.95f);
  const char* invert=std::getenv("RENEGADE_INVERT_Y");
  if(invert&&std::string(invert)!="0"&&std::string(invert)!="1")
@@ -117,30 +138,7 @@ Frame normalize(const RawPad& r,const Config& c) {
  auto right=stick(r.rx,r.ry,c.right_deadzone,c.curve);
  f.move_x=l[0];f.move_y=-l[1];
  f.look_x=right[0]*c.look_x;f.look_y=-right[1]*c.look_y*(c.invert_y?-1.f:1.f);
- if(r.mouse_look) {
-  // Asura PC turns the mouse motion of a frame into a velocity
-  // (Asura_Mouse::OncePerFrameUpdate: delta * frame rate) and feeds it to the
-  // look axis through Asura_ControlMapping_Axis, whose response time eases the
-  // reported value toward the input (value += (input - value) * min(dt/time, 1)),
-  // with the decay using the same time. Samples arrive once per vblank (60 Hz)
-  // while the game reads the look axes on its own frames, so the filter also
-  // carries motion from vblanks the game did not read instead of dropping it.
-  // Calibration: 480 px/s is a full turn stick at sensitivity 1; the game's
-  // own turn rate caps faster motion.
-  constexpr float vblank_seconds=1.f/60.f,pixels_per_second_for_full=480.f;
-  const float vx=r.mouse_dx/vblank_seconds,vy=-r.mouse_dy/vblank_seconds;
-  const float scale=c.mouse_smoothing>0.f?std::min(vblank_seconds/c.mouse_smoothing,1.f):1.f;
-  mouse_look_x+=(vx-mouse_look_x)*scale;
-  mouse_look_y+=(vy-mouse_look_y)*scale;
-  if(std::abs(mouse_look_x)<1.f)mouse_look_x=0.f; // settle exactly at rest (below 1 px/s)
-  if(std::abs(mouse_look_y)<1.f)mouse_look_y=0.f;
-  f.look_x=std::clamp(mouse_look_x*c.mouse_sensitivity/pixels_per_second_for_full,-1.f,1.f);
-  f.look_y=std::clamp(mouse_look_y*c.mouse_sensitivity/pixels_per_second_for_full,-1.f,1.f)*(c.mouse_invert_y?-1.f:1.f);
-  static const bool diagnostics=std::getenv("RENEGADE_MOUSE_LOOK_DIAG")!=nullptr;
-  if(diagnostics&&(r.mouse_dx!=0.f||f.look_x!=0.f))std::cerr<<"[mouse-look] frame="<<frame<<" dx="<<r.mouse_dx<<" look_x="<<f.look_x<<"\n";
- } else {
-  mouse_look_x=mouse_look_y=0.f; // the pad owns the frame; the mouse starts fresh next time
- }
+ if(r.mouse_look){f.mouse=true;f.look_x=f.look_y=0;} // accept_sample routes the motion
  f.left_trigger=std::clamp(float(r.lt)/32767.f,0.f,1.f);
  f.right_trigger=std::clamp(float(r.rt)/32767.f,0.f,1.f);
  f.buttons=r.buttons&0x7fff;return f;
@@ -149,12 +147,13 @@ void reset(const Config& c) {
  validate(c);cfg=c;now={};unfiltered009={};frame=0;last_polled=~std::uint64_t(0);
  diagnostic_sequence=0;previous.fill(false);pending.fill(false);expires.fill(0);
  delivered_interaction.fill(false);delivered_frame=0;
+ drop_mouse();mouse_look_taken=0;
  was_enabled=false;have_sample=false;blocked_buttons=0;blocked_lt=blocked_rt=false;initialized=true;
 }
 void reset(){reset(config_from_environment());}
 void accept_sample(std::uint64_t n,const RawPad& raw) {
  if(!initialized)reset();
- frame=n;now=normalize(raw,cfg);unfiltered009=now;
+ frame=n;now=normalize(raw,cfg);route_mouse(n,raw);unfiltered009=now;
  if(n!=delivered_frame){delivered_interaction.fill(false);delivered_frame=n;}
  {
   const bool held=now.enabled&&(now.buttons&bit(LeftStick));
@@ -218,6 +217,17 @@ void quarantine_held_actions009() {
  if(blocked_rt)now.right_trigger=0;
 }
 Frame current(){return now;}
+std::array<float,2> take_mouse_look(float seconds) {
+ mouse_look_taken=frame;
+ // Smoothing (off by default) hands the motion out over time; the total never changes.
+ const float share=cfg.mouse_smoothing>0.f?std::clamp(seconds/cfg.mouse_smoothing,0.f,1.f):1.f;
+ std::array<float,2> out{};
+ for(unsigned i=0;i<2;++i){
+  out[i]=std::abs(mouse_look[i])<.05f?mouse_look[i]:mouse_look[i]*share;
+  mouse_look[i]-=out[i];
+ }
+ return out;
+}
 bool sprint_active(){
  if(!now.enabled)return false;
  return cfg.sprint_toggle?sprint_on:(now.buttons&bit(LeftStick))!=0;

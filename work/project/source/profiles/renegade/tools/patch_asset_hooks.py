@@ -7,6 +7,8 @@ import argparse
 from pathlib import Path
 
 HOOKS = {
+    "0201": ("camera_look.hpp", (
+        ("L_08996688:", "renegade::camera::infantry_look(rt, ctx);"),)),
     "0329": ("override_commands.hpp", (
         ("L_08A97B7C:", "renegade::overrides::emitted_command(rt, ctx);"),)),
     "0128": ("render_resource_trace024.hpp", (
@@ -20,6 +22,7 @@ HOOKS = {
         ("L_088F7428:", "renegade::render_trace024::loaded(rt, ctx);"),)),
 }
 GUARDS = {
+    "L_08996688:": "    ctx.gpr[4] = (ctx.gpr[29] + static_cast<std::uint32_t>(48));\n",
     "L_08A97B7C:": "    aot_mem.aot_store32(ctx.gpr[2] + static_cast<std::uint32_t>(0), ctx.gpr[4]);\n",
     "L_08905E90:": "    ctx.gpr[5] = (ctx.gpr[5] < static_cast<std::uint32_t>(1) ? 1u : 0u);\n",
     "L_088267D4:": "    ctx.gpr[4] = (2226u << 16u);\n",

@@ -1,6 +1,7 @@
 #include "control_context009.hpp"
 #include "modern_input008.hpp"
 #include "psprecomp/runtime.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -8,7 +9,7 @@
 #include <iostream>
 namespace renegade::input008 {
 namespace {
-std::array<std::array<unsigned,28>,2> last_bits;
+std::array<std::array<unsigned,28>,3> last_bits;
 bool first=true;
 unsigned logged=0;
 float apply_turret(unsigned action,float original) {
@@ -25,7 +26,24 @@ float apply_turret(unsigned action,float original) {
  default:return original;
  }
 }
-constexpr float kHoldPitch=0.02f;
+// Spacecraft (constructor 0x08A5E408): 0 yaw, 1 pitch, 2 roll. The original stick
+// keeps working and the right stick or mouse adds to it. The flight code shapes these
+// axes as clamp(1.41 * v)^3; undo that so a small deflection gives a small turn.
+float apply_spacecraft(psprecomp::Runtime& rt,std::uint32_t control,unsigned action,float original) {
+ const Frame f=current();
+ if(!modern_enabled()||!f.enabled||action>2)return original;
+ float look=f.look_x;
+ if(action==1) {
+  // Positive raises the nose, but the caller flips the axis for the profile's
+  // spacecraft invert option, which a new profile has on. Cancel that: for the mouse
+  // and right stick up is up, and only the PC invert settings (in look_y) change it.
+  constexpr std::uint32_t spacecraft_invert=0x08C293C5;
+  look=rt.memory().load8(spacecraft_invert)?-f.look_y:f.look_y;
+ }
+ if(look==0.f)return original;
+ if(rt.memory().load32(control+12)!=2)look=std::cbrt(std::clamp(look,-1.f,1.f))/1.41f;
+ return std::clamp(original+look,-1.f,1.f);
+}
 float apply_action(unsigned action,float original) {
  const Frame f=current();
  if(!modern_enabled()||!f.active)return original;
@@ -34,16 +52,9 @@ float apply_action(unsigned action,float original) {
  // The caller's own input gate, pitch inversion, camera limits and simulation
  // still run normally. Supply input, never positions or camera matrices.
  switch(action) {
- case 0:case 2:return f.look_x;
- case 1:case 3: {
-  // View centring off (PC default): the PSP camera re-levels the view once
-  // the pitch input has rested for a moment. While the player gives no pitch
-  // input, report a tiny pitch that alternates in sign every read: it nets to
-  // no movement, but the camera never sees an idle stick and keeps the view
-  // where the player left it. Input only; the camera code runs unchanged.
-  if(!config().view_centering&&std::abs(f.look_y)<1e-4f){static unsigned flip[4]{};return (++flip[action]&1u)?kHoldPitch:-kHoldPitch;}
-  return f.look_y;
- }
+ // Stick look. The camera adds mouse motion itself (camera_look.cpp).
+ case 0:case 2:return f.mouse?0.f:f.look_x;
+ case 1:case 3:return f.mouse?0.f:f.look_y;
  case 4:return f.move_y;
  case 5:return f.move_x;
  case 8:return f.enabled&&f.right_trigger>trigger_threshold()?1.f:0.f;
@@ -77,19 +88,20 @@ void action_getter(psprecomp::Runtime& rt,psprecomp::AllegrexContext& c) {
  const float original=c.fpr[0];
  const bool infantry=caller==0x08A5F164;
  const bool turret=caller==0x08A60064&&count==17;
+ const bool spacecraft=caller==0x08A5EC88&&count==18;
  // Restrict substitution to verified readers; preserve original leaf effects.
- if((infantry||turret) && c.gpr[5] && action<28) {
+ if((infantry||turret||spacecraft) && c.gpr[5] && action<28) {
    const bool owns_input=!modern_enabled()||context009::allow_infantry(map);
-   if(owns_input)c.fpr[0]=turret?apply_turret(action,original):apply_action(action,original);
+   if(owns_input)c.fpr[0]=spacecraft?apply_spacecraft(rt,c.gpr[16],action,original):turret?apply_turret(action,original):apply_action(action,original);
  }
- if(std::getenv("RENEGADE_TRACE_ACTIONS")&&(infantry||turret)&&action<28&&logged<12000) {
+ if(std::getenv("RENEGADE_TRACE_ACTIONS")&&(infantry||turret||spacecraft)&&action<28&&logged<12000) {
   if(first){for(auto& row:last_bits)row.fill(0x7fffffffu);first=false;}
-  auto& previous=last_bits[turret?1:0];
+  auto& previous=last_bits[spacecraft?2:turret?1:0];
   const unsigned bits=std::bit_cast<unsigned>(c.fpr[0]);
   if(bits!=previous[action]) {
    ++logged;previous[action]=bits;
    std::cerr<<"[action008] frame="<<frame_number()<<" id="<<action<<" value="<<c.fpr[0]
-    <<" original="<<original<<" modern="<<(modern_enabled()&&current().active)<<" context="<<(turret?"turret":"infantry")
+    <<" original="<<original<<" modern="<<(modern_enabled()&&current().active)<<" context="<<(spacecraft?"spacecraft":turret?"turret":"infantry")
     <<" self=0x"<<std::hex<<c.gpr[17]<<" map=0x"<<map<<std::dec<<"\n";
   }
  }
