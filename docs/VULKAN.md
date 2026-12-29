@@ -4,7 +4,7 @@ Vulkan is the installed player's and PC launcher's default. This backend calls V
 
 The backend consumes the existing GE frontend's decoded geometry and textures. It supports textured triangle lists and indexed strips/fans, original vertex lighting, depth, stencil, scissor, alpha tests, common PSP blend modes, texture functions, mip chains, fog, persistent render targets, GPU framebuffer feedback, MSAA resolve, CPU readback for native captures, and a Win32 Vulkan swapchain. Hardware-transform submissions use the game's matrices; the initial backend computes the viewport transform on the CPU. Unsupported doubled-alpha/absolute-difference blend modes report a rendering error rather than silently using an incorrect mode.
 
-The initial implementation submits synchronously and reads each completed frame back for diagnostics. It needs further performance work. Enhanced per-pixel lighting, normal maps, shadows and bloom remain DirectX-only; Vulkan uses the original GE vertex lighting. Do not interpret the pre-existing DirectX benchmark as a Vulkan benchmark.
+The CPU records up to three frames ahead of the GPU. Texture uploads go into a separate command buffer that runs before the frame's draws, texture memory is shared between textures, and replaced textures are freed once the frames using them finish. Completed frames are copied back to the CPU only when `PSPRECOMP_DX12_GE_READBACK` is set to anything but `0` or is absent; the player and the launcher set `0`, because the copy stops the pipeline and is very slow on a separate graphics card. Enhanced per-pixel lighting, normal maps, shadows and bloom remain DirectX-only; Vulkan uses the original GE vertex lighting. Do not interpret the pre-existing DirectX benchmark as a Vulkan benchmark.
 
 ## Build
 
@@ -30,11 +30,10 @@ The packaged no-console player also passed a bounded no-argument launch and sele
 
 ### Experimental presentation mode (issue #3)
 
-This opt-in experiment tests whether waiting for the Vulkan display refresh
-contributes to slow motion. It prefers mailbox presentation when supported,
-then immediate (which may tear), and otherwise keeps the original FIFO mode.
-It does not change game timing, the internal render resolution, MSAA, or the
-DirectX 12 backend. The default is unchanged.
+The game paces itself, so by default presentation uses mailbox (a newer frame
+replaces a queued one, no tearing) and falls back to FIFO when the driver has no
+mailbox mode. `PSPRECOMP_VULKAN_LOW_LATENCY_PRESENT=0` forces the original FIFO
+mode, which waits for the display. `1` also allows immediate mode, which may tear.
 
 From Command Prompt in an existing install with a player built from this patch:
 
@@ -55,5 +54,4 @@ loading, not the resize or loading itself. In the experimental log,
 `[vulkan-present] mode=mailbox` or `mode=immediate` confirms a different
 presentation mode; `mode=fifo` means the fallback was used and this comparison
 cannot test the hypothesis. Compare `[realtime-speed]` samples and whether
-menu audio jitter persists. To revert, launch normally or set
-`PSPRECOMP_VULKAN_LOW_LATENCY_PRESENT=0`.
+menu audio jitter persists.

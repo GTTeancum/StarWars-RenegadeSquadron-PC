@@ -4492,10 +4492,10 @@ void limit_frame_rate() {
     const auto target = frame_pacing.wall_anchor + std::chrono::microseconds(
         virtual_time_us - frame_pacing.guest_anchor);
     if (now >= target) {
-        // Forgive host lateness without advancing PSP time or accumulating a
-        // catch-up burst. At low host throughput the guest runs more slowly in
-        // wall time; real-time performance is measured separately.
-        anchor();
+        // A short delay is made up by not waiting for the next few frames, so the
+        // game and its sound stay on real time. Forgive anything longer (loading, a
+        // slow machine) rather than running a visible catch-up burst.
+        if (now - target > std::chrono::milliseconds(100)) anchor();
         return;
     }
     renegade::precise_sleep_until(target);

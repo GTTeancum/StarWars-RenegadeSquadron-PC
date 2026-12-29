@@ -106,7 +106,7 @@ void apply_installed_settings(const std::filesystem::path& root) {
     set_default("RENEGADE_CONTROLS",lower(get("controller.scheme","modern")));
     set_default("RENEGADE_LOOK_X",get("controller.looksensitivityx","0.5"));
     set_default("RENEGADE_LOOK_Y",get("controller.looksensitivityy","0.5"));
-    set_default("RENEGADE_LOOK_CURVE",get("controller.lookcurve","1.0"));
+    set_default("RENEGADE_LOOK_CURVE",get("controller.lookcurve","1.5"));
     set_default("RENEGADE_LEFT_DEADZONE",get("controller.leftdeadzone","0.2394"));
     set_default("RENEGADE_RIGHT_DEADZONE",get("controller.rightdeadzone","0.2652"));
     set_default("RENEGADE_TRIGGER_THRESHOLD",get("controller.triggerthreshold","0.1176"));
@@ -116,7 +116,7 @@ void apply_installed_settings(const std::filesystem::path& root) {
     // [Mouse] and [Keyboard]: mouse look and the pad buttons the keys stand for.
     set_default("RENEGADE_MOUSE_SENSITIVITY",get("mouse.sensitivity","1.0"));
     set_default("RENEGADE_MOUSE_INVERT_Y",flag("mouse.inverty",false)?"1":"0");
-    set_default("RENEGADE_MOUSE_SMOOTHING",get("mouse.smoothing","0.1"));
+    set_default("RENEGADE_MOUSE_SMOOTHING",get("mouse.smoothing","0"));
     for(const char* button:{"A","B","X","Y","Back","Start","LS","RS","LB","RB","Up","Down","Left","Right","LT","RT","Pause"}) {
         const std::string key=std::string("keyboard.")+lower(button);
         if(const auto it=settings.find(key); it!=settings.end() && !it->second.empty()) set_default((std::string("RENEGADE_KEY_")+button).c_str(),it->second);
